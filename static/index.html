@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Heimdall — Factory Dashboard</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Courier New', monospace;
+            background: #0a0a0a;
+            color: #e0e0e0;
+            padding: 20px;
+        }
+        h1 { margin-bottom: 10px; color: #00ff88; }
+        #status {
+            margin-bottom: 20px;
+            padding: 8px 12px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .connected { background: #003300; color: #00ff88; }
+        .disconnected { background: #330000; color: #ff4444; }
+        #controls { margin-bottom: 20px; }
+        #controls select, #controls button {
+            font-family: inherit;
+            font-size: 14px;
+            padding: 6px 12px;
+            background: #1a1a1a;
+            color: #e0e0e0;
+            border: 1px solid #333;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        #grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 12px;
+        }
+        .oee { font-size: 11px; margin-top: 8px; color: #aaa }
+        .machine {
+            padding: 16px;
+            border-radius: 6px;
+            border: 1px solid #222;
+            transition: background 0.3s, border-color 0.3s;
+        }
+        .machine .device { font-weight: bold; margin-bottom: 6px; }
+        .machine .meta { font-size: 12px; color: #888; }
+        .machine.running  { background: #0a2a0a; border-color: #00ff88; }
+        .machine.idle     { background: #2a2a0a; border-color: #ffcc00; }
+        .machine.stopped  { background: #2a0a0a; border-color: #ff4444; }
+    </style>
+</head>
+<body>
+    <h1>HEIMDALL</h1>
+    <div id="status" class="disconnected">disconnected</div>
+    <div id="controls">
+        <select id="factory">
+            <option value="factory-osaka-01">Osaka 01</option>
+            <option value="factory-osaka-02">Osaka 02</option>
+            <option value="factory-nagoya-01">Nagoya 01</option>
+            <option value="factory-tokyo-01">Tokyo 01</option>
+            <option value="factory-fukuoka-01">Fukuoka 01</option>
+        </select>
+        <button onclick="connect()">Connect</button>
+    </div>
+    <div id="grid"></div>
+
+    <script>
+        let ws = null;
+        const machines = {};
+
+        function connect() {
+            if (ws) ws.close();
+
+            const factory = document.getElementById('factory').value;
+            const host = window.location.host;
+            ws = new WebSocket(`ws://${host}/ws?factory=${factory}`);
+
+            ws.onopen = () => {
+                const el = document.getElementById('status');
+                el.textContent = `connected — ${factory}`;
+                el.className = 'connected';
+                // Clear grid on new connection
+                document.getElementById('grid').innerHTML = '';
+                for (const k in machines) delete machines[k];
+            };
+
+            ws.onclose = () => {
+                const el = document.getElementById('status');
+                el.textContent = 'disconnected';
+                el.className = 'disconnected';
+            };
+
+            ws.onmessage = (event) => {
+                const msg = JSON.parse(event.data);
+                if (msg.type === 'state_update' && msg.state) {
+                    updateMachine(msg.device_id, msg.state);
+                }
+                if (msg.type === 'oee_update' && msg.oee) {
+                    updateOEE(msg.device_id, msg.oee);
+                }
+            };
+        }
+
+        function updateMachine(deviceID, state) {
+            machines[deviceID] = state;
+
+            let el = document.getElementById(`machine-${deviceID}`);
+            if (!el) {
+                el = document.createElement('div');
+                el.id = `machine-${deviceID}`;
+                el.className = 'machine';
+                document.getElementById('grid').appendChild(el);
+            }
+
+            const status = state.status;
+            el.className = `machine ${status}`;
+
+            const since = new Date(state.status_since).toLocaleTimeString();
+            const updated = new Date(state.last_updated).toLocaleTimeString();
+
+            el.innerHTML = `
+                <div class="device">${deviceID}</div>
+                <div class="meta">
+                    status: <strong>${status}</strong><br>
+                    since: ${since}<br>
+                    updated: ${updated}
+                </div>
+            `;
+        }
+
+        function updateOEE(deviceID, oee) {
+            const el = document.getElementById(`machine-${deviceID}`)
+            if (!el) return;
+
+            let oeeEl = el.querySelector('.oee');
+            if (!oeeEl) {
+                oeeEl = document.createElement('div');
+                oeeEl.className = 'oee';
+                el.appendChild(oeeEl);
+            }
+
+            const pct = (v) => (v * 100).toFixed(1) + '%';
+            oeeEl.innerHTML = `
+                OEE: <strong>${pct(oee.overall)}</strong>
+                (A:${pct(oee.availability)} P:${pct(oee.performance)} Q:${pct(oee.quality)}) 
+            `;
+        }
+
+        // Auto-connect on load
+        connect();
+    </script>
+</body>
+</html>
